@@ -27,7 +27,7 @@
 
 | 难度 | 行 rows | 列 cols | 雷数 mines |
 |---|---|---|---|
-| 初级 Beginner | 9 | 9 | 10 |
+| 初级 Beginner | 9 | 9 | 5 |
 | 中级 Intermediate | 16 | 16 | 40 |
 | 高级 Expert | 16 | 30 | 99 |
 
