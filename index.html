@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>扫雷 · Minesweeper</title>
+<style>
+  :root {
+    --grey: #c0c0c0;
+    --light: #ffffff;
+    --dark: #808080;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background: #9a9a9a;
+    font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+    user-select: none;
+  }
+  #app {
+    background: var(--grey);
+    border: 3px solid;
+    border-color: var(--light) var(--dark) var(--dark) var(--light);
+    padding: 12px;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  h1 { margin: 0; font-size: 18px; letter-spacing: 2px; }
+  .difficulty { display: flex; gap: 8px; }
+  .difficulty button {
+    font-size: 14px;
+    padding: 3px 12px;
+    background: var(--grey);
+    border: 2px solid;
+    border-color: var(--light) var(--dark) var(--dark) var(--light);
+    cursor: pointer;
+  }
+  .difficulty button:active {
+    border-color: var(--dark) var(--light) var(--light) var(--dark);
+  }
+  .difficulty button.active {
+    border-color: var(--dark) var(--light) var(--light) var(--dark);
+    background: #d8d8d8;
+  }
+  .statusbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    justify-content: space-between;
+    border: 2px solid;
+    border-color: var(--dark) var(--light) var(--light) var(--dark);
+    padding: 4px 6px;
+  }
+  .counter {
+    background: #000;
+    color: #ff0000;
+    font-family: "Consolas", "Courier New", monospace;
+    font-weight: bold;
+    font-size: 22px;
+    letter-spacing: 2px;
+    padding: 0 4px;
+    min-width: 52px;
+    text-align: center;
+    line-height: 1.4;
+  }
+  .face {
+    width: 38px;
+    height: 38px;
+    font-size: 22px;
+    line-height: 1;
+    background: var(--grey);
+    border: 2px solid;
+    border-color: var(--light) var(--dark) var(--dark) var(--light);
+    cursor: pointer;
+    padding: 0;
+  }
+  .face:active {
+    border-color: var(--dark) var(--light) var(--light) var(--dark);
+  }
+  .board {
+    display: grid;
+    border: 3px solid;
+    border-color: var(--dark) var(--light) var(--light) var(--dark);
+  }
+  .cell {
+    width: 24px;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    font-weight: bold;
+    line-height: 1;
+    cursor: default;
+  }
+  .cell.unrevealed {
+    background: var(--grey);
+    border: 2px solid;
+    border-color: var(--light) var(--dark) var(--dark) var(--light);
+  }
+  .cell.unrevealed:active {
+    border-color: var(--dark) var(--light) var(--light) var(--dark);
+  }
+  .cell.revealed {
+    background: var(--grey);
+    border: 1px solid var(--dark);
+  }
+  .cell.mine-hit { background: #ff0000; }
+  .cell .n1 { color: #0000ff; }
+  .cell .n2 { color: #008000; }
+  .cell .n3 { color: #ff0000; }
+  .cell .n4 { color: #000080; }
+  .cell .n5 { color: #800000; }
+  .cell .n6 { color: #008080; }
+  .cell .n7 { color: #000000; }
+  .cell .n8 { color: #808080; }
+</style>
+</head>
+<body>
+  <div id="app">
+    <h1>扫雷</h1>
+    <div class="difficulty">
+      <button data-diff="beginner">初级</button>
+      <button data-diff="intermediate">中级</button>
+      <button data-diff="expert">高级</button>
+    </div>
+    <div class="statusbar">
+      <div id="mineCounter" class="counter">000</div>
+      <button id="face" class="face" title="重新开始">🙂</button>
+      <div id="timer" class="counter">000</div>
+    </div>
+    <div id="board" class="board"></div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ---- 难度规格（对应 SPEC §3）----
+  const DIFFICULTIES = {
+    beginner:     { name: '初级', rows: 9,  cols: 9,  mines: 10 },
+    intermediate: { name: '中级', rows: 16, cols: 16, mines: 40 },
+    expert:       { name: '高级', rows: 16, cols: 30, mines: 99 }
+  };
+
+  // ---- 状态（对应 SPEC §4）----
+  let difficulty = 'beginner';
+  let rows, cols, mines;
+  let board = [];        // board[r][c] = Cell
+  let status = 'ready';  // 'ready' | 'playing' | 'won' | 'lost'
+  let flagsPlaced = 0;
+  let revealedCount = 0;
+  let elapsedSeconds = 0;
+  let timerId = null;
+
+  // ---- DOM ----
+  const boardEl = document.getElementById('board');
+  const mineCounterEl = document.getElementById('mineCounter');
+  const timerEl = document.getElementById('timer');
+  const faceEl = document.getElementById('face');
+  const diffButtons = document.querySelectorAll('.difficulty button');
+
+  const NEIGHBORS = [
+    [-1, -1], [-1, 0], [-1, 1],
+    [0, -1],           [0, 1],
+    [1, -1],  [1, 0],  [1, 1]
+  ];
+
+  function inBounds(r, c) {
+    return r >= 0 && r < rows && c >= 0 && c < cols;
+  }
+
+  function forEachNeighbor(r, c, fn) {
+    for (const [dr, dc] of NEIGHBORS) {
+      const nr = r + dr, nc = c + dc;
+      if (inBounds(nr, nc)) fn(nr, nc);
+    }
+  }
+
+  function newCell() {
+    return { mine: false, revealed: false, mark: 'none', adjacentMines: 0 };
+  }
+
+  function createEmptyBoard() {
+    board = [];
+    for (let r = 0; r < rows; r++) {
+      board.push([]);
+      for (let c = 0; c < cols; c++) board[r].push(newCell());
+    }
+  }
+
+  // ---- 布雷（含首次点击保护，对应 SPEC §6.1）----
+  function placeMines(safeR, safeC) {
+    const safe = new Set([safeR * cols + safeC]);
+    forEachNeighbor(safeR, safeC, (nr, nc) => safe.add(nr * cols + nc));
+
+    const candidates = [];
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++)
+        if (!safe.has(r * cols + c)) candidates.push([r, c]);
+
+    // 随机打乱（Fisher–Yates）
+    for (let i = candidates.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+    }
+
+    const count = Math.min(mines, candidates.length);
+    for (let i = 0; i < count; i++) {
+      const [r, c] = candidates[i];
+      board[r][c].mine = true;
+    }
+  }
+
+  // ---- 相邻雷数（对应 SPEC §6.2 / T4）----
+  function computeAdjacent() {
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++) {
+        if (board[r][c].mine) continue;
+        let n = 0;
+        forEachNeighbor(r, c, (nr, nc) => { if (board[nr][nc].mine) n++; });
+        board[r][c].adjacentMines = n;
+      }
+  }
+
+  // ---- 计时器（对应 SPEC §6.5 / T7）----
+  function startTimer() {
+    if (timerId) return;
+    timerId = setInterval(function () {
+      if (elapsedSeconds < 999) elapsedSeconds++;
+      updateTimer();
+    }, 1000);
+  }
+  function stopTimer() {
+    if (timerId) { clearInterval(timerId); timerId = null; }
+  }
+  function updateTimer() { timerEl.textContent = pad3(elapsedSeconds); }
+
+  function pad3(n) {
+    const sign = n < 0 ? '-' : '';
+    const s = String(Math.min(Math.abs(n), 999));
+    return sign + s.padStart(sign ? 2 : 3, '0');
+  }
+  function updateMineCounter() {
+    mineCounterEl.textContent = pad3(mines - flagsPlaced);
+  }
+
+  // ---- 首次点击启动（对应 SPEC §6.1 / §6.5）----
+  function startGame(r, c) {
+    placeMines(r, c);
+    computeAdjacent();
+    status = 'playing';
+    startTimer();
+  }
+
+  // ---- 翻开（对应 SPEC §6.2 / T5）----
+  function reveal(r, c) {
+    const cell = board[r][c];
+    if (cell.revealed || cell.mark === 'flag') return;
+    if (cell.mine) { lose(r, c); return; }
+
+    cell.revealed = true;
+    cell.mark = 'none';
+    revealedCount++;
+
+    if (cell.adjacentMines === 0) {
+      forEachNeighbor(r, c, (nr, nc) => reveal(nr, nc));
+    }
+  }
+
+  function handleLeftClick(r, c) {
+    if (status === 'won' || status === 'lost') return;
+    if (status === 'ready') startGame(r, c);
+    if (status !== 'playing') return;
+
+    reveal(r, c);
+    if (status === 'playing' && checkWin()) return;
+    render();
+  }
+
+  // ---- 右键标记三态（对应 SPEC §6.3 / T6）----
+  function handleRightClick(r, c) {
+    if (status === 'won' || status === 'lost') return;
+    if (status === 'ready') startGame(r, c);
+    if (status !== 'playing') return;
+
+    const cell = board[r][c];
+    if (cell.revealed) return;
+
+    if (cell.mark === 'none')      { cell.mark = 'flag'; flagsPlaced++; }
+    else if (cell.mark === 'flag') { cell.mark = 'question'; flagsPlaced--; }
+    else                           { cell.mark = 'none'; }
+
+    updateMineCounter();
+    render();
+  }
+
+  // ---- 双击 Chord（对应 SPEC §6.4 / T8）----
+  function handleChord(r, c) {
+    if (status !== 'playing') return;
+    const cell = board[r][c];
+    if (!cell.revealed || cell.adjacentMines === 0) return;
+
+    let flagCount = 0;
+    forEachNeighbor(r, c, (nr, nc) => { if (board[nr][nc].mark === 'flag') flagCount++; });
+
+    if (flagCount !== cell.adjacentMines) return;
+
+    forEachNeighbor(r, c, (nr, nc) => {
+      const n = board[nr][nc];
+      if (!n.revealed && n.mark !== 'flag') reveal(nr, nc);
+    });
+
+    if (status === 'playing' && checkWin()) return;
+    render();
+  }
+
+  // ---- 胜负（对应 SPEC §5 / §6.2）----
+  function checkWin() {
+    if (revealedCount === rows * cols - mines) {
+      win();
+      return true;
+    }
+    return false;
+  }
+
+  function win() {
+    status = 'won';
+    stopTimer();
+    // 自动插旗所有雷，计数器归零
+    flagsPlaced = 0;
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++) {
+        if (board[r][c].mine) { board[r][c].mark = 'flag'; flagsPlaced++; }
+      }
+    updateMineCounter();
+    faceEl.textContent = '😎';
+  }
+
+  function lose(hitR, hitC) {
+    status = 'lost';
+    stopTimer();
+    faceEl.textContent = '😵';
+    // 翻开所有雷
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++) {
+        if (board[r][c].mine) board[r][c].revealed = true;
+      }
+    // 标记踩中的雷
+    board[hitR][hitC].mineHit = true;
+  }
+
+  // ---- 重置 / 难度切换（对应 SPEC §7.3 / T9）----
+  function reset() {
+    stopTimer();
+    status = 'ready';
+    flagsPlaced = 0;
+    revealedCount = 0;
+    elapsedSeconds = 0;
+    faceEl.textContent = '🙂';
+    updateTimer();
+    updateMineCounter();
+    createEmptyBoard();
+    render();
+  }
+
+  function setDifficulty(d) {
+    difficulty = d;
+    const spec = DIFFICULTIES[d];
+    rows = spec.rows; cols = spec.cols; mines = spec.mines;
+    diffButtons.forEach(function (b) {
+      b.classList.toggle('active', b.dataset.diff === d);
+    });
+    reset();
+  }
+
+  // ---- 渲染（对应 SPEC §7 / T10）----
+  function render() {
+    boardEl.style.gridTemplateColumns = 'repeat(' + cols + ', 24px)';
+    let html = '';
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const cell = board[r][c];
+        let cls = 'cell ';
+        let content = '';
+
+        if (cell.revealed) {
+          cls += 'revealed';
+          if (cell.mineHit) cls += ' mine-hit';
+          if (cell.mine) {
+            content = '💣';
+          } else if (cell.adjacentMines > 0) {
+            content = '<span class="n' + cell.adjacentMines + '">' + cell.adjacentMines + '</span>';
+          }
+        } else {
+          cls += 'unrevealed';
+          if (cell.mark === 'flag') content = '🚩';
+          else if (cell.mark === 'question') content = '❓';
+        }
+
+        html += '<div class="' + cls + '" data-r="' + r + '" data-c="' + c + '">' + content + '</div>';
+      }
+    }
+    boardEl.innerHTML = html;
+  }
+
+  // ---- 事件绑定 ----
+  boardEl.addEventListener('click', function (e) {
+    const cellEl = e.target.closest('.cell');
+    if (!cellEl) return;
+    handleLeftClick(+cellEl.dataset.r, +cellEl.dataset.c);
+  });
+
+  boardEl.addEventListener('contextmenu', function (e) {
+    e.preventDefault();
+    const cellEl = e.target.closest('.cell');
+    if (!cellEl) return;
+    handleRightClick(+cellEl.dataset.r, +cellEl.dataset.c);
+  });
+
+  boardEl.addEventListener('dblclick', function (e) {
+    const cellEl = e.target.closest('.cell');
+    if (!cellEl) return;
+    handleChord(+cellEl.dataset.r, +cellEl.dataset.c);
+  });
+
+  // 按住左键时笑脸变惊讶（SPEC §8）
+  boardEl.addEventListener('mousedown', function (e) {
+    if (e.button === 0 && (status === 'playing' || status === 'ready')) {
+      faceEl.textContent = '😮';
+    }
+  });
+  document.addEventListener('mouseup', function () {
+    if (status === 'won') faceEl.textContent = '😎';
+    else if (status === 'lost') faceEl.textContent = '😵';
+    else faceEl.textContent = '🙂';
+  });
+
+  faceEl.addEventListener('click', function () {
+    reset();
+  });
+
+  diffButtons.forEach(function (b) {
+    b.addEventListener('click', function () {
+      setDifficulty(b.dataset.diff);
+    });
+  });
+
+  // ---- 初始化 ----
+  setDifficulty('beginner');
+})();
+</script>
+</body>
+</html>
